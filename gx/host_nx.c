@@ -4267,6 +4267,59 @@ static int joycon_mouse(PadState *pad, u64 now)
 }
 #endif
 
+/* A USB mouse (in the dock), on either console. */
+static void usb_mouse(u64 now)
+{
+	static const struct { u32 bit; int code; } buttons[] = {
+		{ HidMouseButton_Left, 0x110 }, { HidMouseButton_Right, 0x111 }, { HidMouseButton_Middle, 0x112 },
+	};
+	static int ready, wheel;
+	static u64 seen;
+	static u32 held;
+	HidMouseState states[16];
+	u64 newest = seen;
+	u32 cur = held;
+	int dx = 0, dy = 0, notches;
+	size_t n;
+
+	if (!ready) {
+		hidInitializeMouse();
+		ready = 1;
+	}
+	n = hidGetMouseStates(states, 16);
+	/* Every sample since the last call, so no movement is lost. */
+	for (size_t i = 0; i < n; i++) {
+		u64 num = states[i].sampling_number;
+
+		if (num <= seen)
+			continue;
+		dx += states[i].delta_x;
+		dy += states[i].delta_y;
+		wheel += states[i].wheel_delta_y;
+		if (num > newest) {
+			newest = num;
+			cur = states[i].attributes & HidMouseAttribute_IsConnected ? states[i].buttons : 0;
+		}
+	}
+	seen = newest;
+	if (dx || dy || cur != held) {
+		cursor_shown = 1;
+		cursor_moved = now;
+	}
+	if (dx || dy)
+		push(CDP_MOTION, dx, dy);
+	/* 120 units are a notch, 53 pixels. */
+	notches = wheel / 120;
+	if (notches) {
+		wheel -= notches * 120;
+		push(CDP_SCROLL, 0, -notches * 53);
+	}
+	for (unsigned i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++)
+		if ((cur ^ held) & buttons[i].bit)
+			push(CDP_BUTTON, buttons[i].code, !!(cur & buttons[i].bit));
+	held = cur;
+}
+
 static void browser_sticks(PadState *pad, u64 now)
 {
 	static u64 last, last_scroll;
@@ -4575,6 +4628,8 @@ static int poll_input(struct cdp_input *in)
 	if (wayland && overlay_mode() != OVERLAY_CONTROLLER && joycon_mouse(&pad, now))
 		down &= ~(HidNpadButton_L | HidNpadButton_R | HidNpadButton_ZL | HidNpadButton_ZR);
 #endif
+	if (wayland && overlay_mode() != OVERLAY_CONTROLLER)
+		usb_mouse(now);
 	if (wayland && overlay_mode() == OVERLAY_KEYBOARD_MOUSE) {
 		game_input(&pad);
 		return 0;
