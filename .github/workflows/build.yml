@@ -33,11 +33,7 @@ jobs:
 
       - name: Clone LKL if needed
         if: steps.lkl.outputs.cache-hit != 'true'
-        uses: actions/checkout@v7
-        with:
-          repository: lkl/linux
-          path: ${{ runner.temp }}/work/linux
-
+        run: git clone --depth 1 https://github.com/lkl/linux.git "$RUNNER_TEMP/work/linux"
       - name: Build the PC container
         run: docker build -t cnx-pc -f gx/docker/Dockerfile .
 
